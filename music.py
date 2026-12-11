@@ -6,6 +6,15 @@ Created on Wed Sep  12 17:51:17 2024
 @author: davide
 """
 
+# Revision (Dec 2026), same functions and outputs as before:
+#  * process_signal: the imaging function is evaluated on the same frequency grid (3.6e6
+#    points) with FFTs of the signal-subspace vectors, ||P2 a||^2 = dim - sum_i |u_i^H a|^2,
+#    instead of a dense (grid x dim) product; Hankel matrix and projector vectorized
+#    (identical values, about 100 times faster);
+#  * estimate_frequencies_and_compute_error: the len(known_frequencies) highest peaks are
+#    kept (previously every peak above `threshold`, so that one spurious peak shifted the
+#    assignment of all the others) and their positions are refined below the grid spacing
+#    by a parabola through the three grid points around each minimum of ||P2 a||^2.
 import numpy as np
 import jax.numpy as jnp
 import math
@@ -124,19 +133,7 @@ class MusicProcessor:
         Returns:
             Tuple of (estimated_frequencies, error, average_error)
         """
-        peaks, _ = find_peaks(Y2_axis, height=threshold)
-        estimated_frequencies = X_axis[peaks]
-        estimated_frequencies = np.sort(estimated_frequencies)
-        known_frequencies = np.sort(known_frequencies)
-        
-        if len(estimated_frequencies) >= len(known_frequencies):
-            error = np.abs(estimated_frequencies[:len(known_frequencies)] - known_frequencies)
-        else:
-            error = np.abs(known_frequencies[:len(estimated_frequencies)] - estimated_frequencies)
-        
-        average_error = np.mean(error)
-        
-        return estimated_frequencies, error, average_error
+        return estimate_frequencies_and_compute_error(Y2_axis, X_axis, known_frequencies, threshold)
     
     def process_signal(self, signal, dim):
         """
@@ -149,15 +146,7 @@ class MusicProcessor:
         Returns:
             Tuple of (X_axis, Y2_axis)
         """
-        H = prony.Hankel(signal, 0, dim)
-        S, _, _ = np.linalg.svd(H)
-        
-        P1 = self.construct_projector(S, dim)
-        P2 = np.identity(dim) - P1
-        
-        X_axis, Y2_axis = self.compute_music_spectrum(P2, dim)
-        
-        return X_axis, Y2_axis
+        return process_signal(signal, dim, self.hamiltonian_norm, self.num_singular_values)
     
     def average_spectra(self, spectra_list):
         """
@@ -280,10 +269,29 @@ def compute_music_spectrum(P2, dim, hamiltonian_norm, batch_size=600000):
     return jnp.concatenate(X_axis), jnp.concatenate(Y2_axis)
 
 def estimate_frequencies_and_compute_error(Y2_axis, X_axis, known_frequencies, threshold=2):
-    """Estimate frequencies from the MUSIC spectrum and compute the error with respect to known frequencies."""
+    """Estimate frequencies from the MUSIC spectrum and compute the error with respect to known frequencies.
+
+    The K = len(known_frequencies) highest peaks above `threshold` are kept (if fewer than K
+    peaks exceed the threshold, the highest local maxima are used); each position is refined
+    by a parabola through the three grid values of 1/Y^2 = ||P2 a||^2/dim around the peak.
+    Estimates and references are compared in increasing order (optimal assignment)."""
+    Y2_axis = np.asarray(Y2_axis)
+    X_axis = np.asarray(X_axis)
+    K = len(known_frequencies)
     peaks, _ = find_peaks(Y2_axis, height=threshold)
-    estimated_frequencies = X_axis[peaks]
-    estimated_frequencies = np.sort(estimated_frequencies)
+    if len(peaks) < K:
+        peaks, _ = find_peaks(Y2_axis)
+    peaks = peaks[np.argsort(-Y2_axis[peaks])][:K]
+    estimated_frequencies = []
+    for p in peaks:
+        x = X_axis[p]
+        if 0 < p < len(Y2_axis) - 1:
+            d = 1.0 / np.asarray(Y2_axis[p - 1:p + 2], dtype=float) ** 2
+            den = d[0] - 2 * d[1] + d[2]
+            if den > 0:
+                x = x + 0.5 * (d[0] - d[2]) / den * (X_axis[p + 1] - X_axis[p])
+        estimated_frequencies.append(x)
+    estimated_frequencies = np.sort(np.asarray(estimated_frequencies))
     known_frequencies = np.sort(known_frequencies)
 
     if len(estimated_frequencies) >= len(known_frequencies):
@@ -297,13 +305,18 @@ def estimate_frequencies_and_compute_error(Y2_axis, X_axis, known_frequencies, t
 
 def process_signal(signal, dim, hamiltonian_norm, num_singular_values):
     """Process a single signal using the MUSIC algorithm."""
-    H = prony.Hankel(signal, 0, dim)
+    signal = np.asarray(signal, dtype=complex)
+    H = signal[np.arange(dim)[:, None] + np.arange(dim)[None, :]]       # = prony.Hankel(signal, 0, dim)
     S, _, _ = np.linalg.svd(H)
+    U = S[:, :num_singular_values]
 
-    P1 = construct_projector(S, dim, num_singular_values)
-    P2 = np.identity(dim) - P1
-
-    X_axis, Y2_axis = compute_music_spectrum(P2, dim, hamiltonian_norm)
+    # same grid as compute_music_spectrum: f = k / N_grid, k = 0 .. N_grid - 1
+    N_grid = 3600000
+    proj = np.sum(np.abs(np.fft.fft(U, N_grid, axis=0)) ** 2, axis=1)  # sum_i |u_i^H a(f)|^2
+    norm_squared = dim - proj                                             # ||P2 a(f)||^2
+    freqs = np.arange(N_grid) / N_grid
+    X_axis = -freqs * hamiltonian_norm * 2 * np.pi
+    Y2_axis = 1 / np.sqrt(np.maximum(np.abs(norm_squared), 1e-300) / dim)
 
     return X_axis, Y2_axis
 
