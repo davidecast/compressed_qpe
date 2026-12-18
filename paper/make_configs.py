@@ -1,6 +1,6 @@
 """Write the JSON configurations of every scan used in the paper (arXiv:2507.12438, revised).
 
-Scans (all with M = 100 shots per sample for Re and for Im, s log s log N uniformly drawn
+Scans (all with M = 50 shots per sample for Re and for Im, s log s log N uniformly drawn
 samples, IVDST defaults of cqpe.ivdst, MUSIC with s = 4 and the least-squares refinement;
 every run stores the MUSIC, real-amplitude and complex-amplitude estimates on the same data):
 

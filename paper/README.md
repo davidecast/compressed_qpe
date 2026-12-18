@@ -117,7 +117,7 @@ energy shift). T_max is the longest sampled time (at most (N - 1) dt).
 
 Sampling and noise:
 
-* Hadamard test with M = 100 shots per sample for Re z and M = 100 for Im z, binomial noise.
+* Hadamard test with M = 50 shots per sample for Re z and M = 50 for Im z, binomial noise.
   The number of shots does **not** depend on N. Runtime = M sum_n t_n (Eq. 3).
 * Samples: s log s log N_k uniformly drawn points per stage (s = 4 for LiH and H8; for Fig. 7,
   s = number of eigencomponents with weight >= 0.02 in the input state, at least 2); for the
